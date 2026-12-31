@@ -1,6 +1,6 @@
 addon.name = 'chaching'
 addon.author = 'Nyhirah'
-addon.version = '1.1.0'
+addon.version = '1.1.1'
 addon.desc = 'Records your bazaar sales and shows them in game.'
 
 require('common')
@@ -20,7 +20,7 @@ local open = { false }
 local editing, positionPending = false, true
 local character, historyPath, writeError
 local sales, visitors = {}, {}
-local total, unknown, offset = 0, 0, 0
+local offset = 0
 local settingsChangedAt
 local view, sortBy = 'Sales', 'Units'
 local listings, listingStarts, listingPath, listingError = {}, {}, nil, nil
@@ -37,8 +37,6 @@ end
 
 local function addSale(sale)
     sales[#sales + 1] = sale
-    total = total + (sale.gil or 0)
-    unknown = unknown + (sale.gil and 0 or 1)
 end
 
 local function selectCharacter()
@@ -48,7 +46,7 @@ local function selectCharacter()
 
     character = name
     sales, visitors = {}, {}
-    total, unknown, offset, writeError = 0, 0, 0, nil
+    offset, writeError = 0, nil
     local directory = AshitaCore:GetInstallPath() .. '/config/addons/chaching/'
     ashita.fs.create_dir(directory)
     listings, listingStarts, listingError, nextScan = {}, {}, nil, 0
@@ -332,25 +330,42 @@ local function tableView(id, headers, rows)
     imgui.EndTable()
 end
 
-local function report()
-    local summary = ('%d sales  |  Known proceeds %s'):format(#sales, money(total))
-    if unknown > 0 then summary = summary .. ('  |  %d unknown'):format(unknown) end
+local todaySales, todayTotal, todayUnknown = {}, 0, 0
+local reportDate, reportSales, reportCount
+
+local function report(now)
+    local date = os.date('%Y-%m-%d', now)
+    if date ~= reportDate or sales ~= reportSales then offset = 0 end
+    if date ~= reportDate or sales ~= reportSales or #sales ~= reportCount then
+        reportDate, reportSales, reportCount = date, sales, #sales
+        todaySales, todayTotal, todayUnknown = {}, 0, 0
+        for _, sale in ipairs(sales) do
+            if os.date('%Y-%m-%d', sale.time) == date then
+                todaySales[#todaySales + 1] = sale
+                todayTotal = todayTotal + (sale.gil or 0)
+                todayUnknown = todayUnknown + (sale.gil and 0 or 1)
+            end
+        end
+    end
+
+    local summary = ('Today: %d sales  |  Known proceeds %s'):format(#todaySales, money(todayTotal))
+    if todayUnknown > 0 then summary = summary .. ('  |  %d unknown'):format(todayUnknown) end
     imgui.TextWrapped(summary)
     if writeError then imgui.TextWrapped(writeError) end
-    if #sales == 0 then
-        showText('No sales recorded yet.')
+    if #todaySales == 0 then
+        showText('No sales recorded today.')
         return
     end
     local pageSize = 12
     if imgui.Button('Newer') then offset = math.max(0, offset - pageSize) end
     imgui.SameLine()
-    if imgui.Button('Older') and offset + pageSize < #sales then offset = offset + pageSize end
+    if imgui.Button('Older') and offset + pageSize < #todaySales then offset = offset + pageSize end
     imgui.SameLine()
-    local count = math.min(pageSize, #sales - offset)
-    imgui.Text(('%d-%d of %d'):format(offset + 1, offset + count, #sales))
+    local count = math.min(pageSize, #todaySales - offset)
+    imgui.Text(('%d-%d of %d'):format(offset + 1, offset + count, #todaySales))
     local rows = {}
     for i = 1, count do
-        local sale = sales[#sales - offset - i + 1]
+        local sale = todaySales[#todaySales - offset - i + 1]
         rows[i] = { sale.item, sale.quantity, sale.buyer,
             os.date('%b %d %H:%M', sale.time), sale.gil and money(sale.gil) or 'Unknown' }
     end
@@ -514,7 +529,7 @@ ashita.events.register('d3d_present', 'chaching_window', function()
             elseif view == 'Still Listed' then
                 listingReport(now)
             else
-                report()
+                report(now)
             end
         else
             showText('Log in to view your bazaar sales.')
